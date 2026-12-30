@@ -39,21 +39,33 @@ function isHit(shape, p) {
   return path.some((a, i) => distanceToSegment(p, a, path[i + 1] ?? a) < 8)
 }
 
-export default function Board() {
+function moveShape(shape, dx, dy) {
+  if (shape.type === 'rect') return { ...shape, x: shape.x + dx, y: shape.y + dy }
+  return { ...shape, points: shape.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) }
+}
+
+const swap = (list, shape) => list.map((s) => (s.id === shape.id ? shape : s))
+
+export default function Board() { 
   const canvasRef = useRef(null)
   const [tool, setTool] = useState('pen')
   const [shapes, setShapes] = useState([])
   const [draft, setDraft] = useState(null)
+  const [drag, setDrag] = useState(null)
+
 
   useEffect(() => {
     const add = (shape) => setShapes((prev) => [...prev, shape])
     const remove = (id) => setShapes((prev) => prev.filter((s) => s.id !== id))
     socket.on('shape:add', add)
     socket.on('shape:remove', remove)
+    const update = (shape) => setShapes((prev) => swap(prev, shape))
+    socket.on('shape:update', update)
     socket.emit('board:get', (saved) => setShapes(saved))
     return () => {
       socket.off('shape:add', add)
       socket.off('shape:remove', remove)
+      socket.off('shape:update', update)
     }
   }, [])
 
@@ -64,7 +76,8 @@ export default function Board() {
     ctx.lineWidth = 3
     ctx.lineCap = 'round'
     ctx.lineJoin = 'round'
-    shapes.forEach((s) => drawShape(ctx, s))
+    shapes.forEach((s) =>
+      drawShape(ctx, drag?.shape.id === s.id ? moveShape(drag.shape, drag.dx, drag.dy) : s))
     if (draft) drawShape(ctx, draft)
   }, [shapes, draft])
 
@@ -79,6 +92,11 @@ export default function Board() {
     e.currentTarget.setPointerCapture(e.pointerId)
     const p = getPoint(e)
     if (tool === 'eraser') return erase(p)
+    if (tool === 'move') {
+      const shape = [...shapes].reverse().find((s) => isHit(s, p))
+      if (shape) setDrag({ shape, start: p, dx: 0, dy: 0 })
+      return
+    }
     const id = crypto.randomUUID()
     setDraft(tool === 'pen'
       ? { id, type: 'pen', points: [p] }
@@ -87,8 +105,9 @@ export default function Board() {
 
   function handleMove(e) {
     const p = getPoint(e)
+    if (drag) return setDrag({ ...drag, dx: p.x - drag.start.x, dy: p.y - drag.start.y })
     if (tool === 'eraser') {
-      if (e.buttons === 1) erase(p)
+    if (e.buttons === 1) erase(p)
       return
     }
     if (!draft) return
@@ -98,7 +117,18 @@ export default function Board() {
   }
 
   function handleUp() {
-    if (!draft) return
+    if (drag) {
+      const moved = moveShape(drag.shape, drag.dx, drag.dy)
+      setDrag(null)
+      if (!drag.dx && !drag.dy) return
+      setShapes((prev) => swap(prev, { ...moved, version: (moved.version ?? 0) + 1 }))
+      socket.emit('shape:move', moved, ({ ok, shape }) => {
+        if (ok) return
+        setShapes((prev) => shape ? swap(prev, shape) : prev.filter((s) => s.id !== moved.id))
+      })
+      return
+    }
+  if (!draft) return
     setShapes((prev) => [...prev, draft])
     socket.emit('shape:add', draft)
     setDraft(null)
@@ -106,7 +136,7 @@ export default function Board() {
 
   return (
     <div>
-      {['pen', 'rect', 'eraser'].map((t) => (
+      {['pen', 'rect', 'eraser', 'move'].map((t) => (
         <button key={t} onClick={() => setTool(t)} disabled={tool === t}>{t}</button>
       ))}
       <br />

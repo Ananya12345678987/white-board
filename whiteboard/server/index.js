@@ -17,7 +17,18 @@ io.on('connection', (socket) => {
     socket.to(roomId).emit('shape:add', shape)
   })
 
-  socket.on('shape:remove', (id) => {
+    socket.on('shape:move', (moved, reply) => {
+    const current = board.get(moved.id)
+    if (!current || (current.version ?? 0) !== (moved.version ?? 0)) {
+      return reply({ ok: false, shape: current ?? null })
+    }
+    const next = { ...moved, version: (moved.version ?? 0) + 1 }
+    board.set(next.id, next)
+    socket.to(roomId).emit('shape:update', next)
+    reply({ ok: true })
+  })
+
+    socket.on('shape:remove', (id) => {
     board.delete(id)
     socket.to(roomId).emit('shape:remove', id)
   })
