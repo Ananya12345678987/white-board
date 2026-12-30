@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { io } from 'socket.io-client'
+
+const socket = io('http://localhost:3001')
 
 function drawShape(ctx, shape) {
   ctx.beginPath()
@@ -35,6 +38,17 @@ export default function Board() {
   const [draft, setDraft] = useState(null)
 
   useEffect(() => {
+    const add = (shape) => setShapes((prev) => [...prev, shape])
+    const remove = (id) => setShapes((prev) => prev.filter((s) => s.id !== id))
+    socket.on('shape:add', add)
+    socket.on('shape:remove', remove)
+    return () => {
+      socket.off('shape:add', add)
+      socket.off('shape:remove', remove)
+    }
+  }, [])
+
+  useEffect(() => {
     const canvas = canvasRef.current
     const ctx = canvas.getContext('2d')
     ctx.clearRect(0, 0, canvas.width, canvas.height)
@@ -46,7 +60,11 @@ export default function Board() {
   }, [shapes, draft])
 
   const getPoint = (e) => ({ x: e.nativeEvent.offsetX, y: e.nativeEvent.offsetY })
-  const erase = (p) => setShapes((prev) => prev.filter((s) => !isHit(s, p)))
+  function erase(p) {
+    const hits = shapes.filter((s) => isHit(s, p))
+    hits.forEach((s) => socket.emit('shape:remove', s.id))
+    setShapes((prev) => prev.filter((s) => !hits.includes(s)))
+  }
 
   function handleDown(e) {
     e.currentTarget.setPointerCapture(e.pointerId)
@@ -73,6 +91,7 @@ export default function Board() {
   function handleUp() {
     if (!draft) return
     setShapes((prev) => [...prev, draft])
+    socket.emit('shape:add', draft)
     setDraft(null)
   }
 
