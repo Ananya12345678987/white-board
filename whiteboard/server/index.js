@@ -6,8 +6,13 @@ const boards = new Map()
 io.on('connection', (socket) => {
   const { roomId } = socket.handshake.auth
   if (!roomId) return socket.disconnect()
-    socket.join(roomId)
-  if (!boards.has(roomId)) boards.set(roomId, new Map())
+  socket.join(roomId)
+  const name = String(socket.handshake.auth.name || 'Guest').slice(0, 20)
+
+  socket.on('cursor', (point) =>
+    socket.to(roomId).volatile.emit('cursor', { ...point, id: socket.id, name }))
+  socket.on('disconnect', () => socket.to(roomId).emit('cursor:leave', socket.id))
+    if (!boards.has(roomId)) boards.set(roomId, new Map())
   const board = boards.get(roomId)
 
   socket.on('board:get', (reply) => reply([...board.values()]))

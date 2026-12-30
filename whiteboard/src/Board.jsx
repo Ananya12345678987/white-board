@@ -9,7 +9,10 @@ if (!roomId) {
   window.history.replaceState(null, '', `?${params}`)
 }
 
-const socket = io('http://localhost:3001', { auth: { roomId } })
+const name = sessionStorage.getItem('name') || window.prompt('Your name?') || 'Guest'
+sessionStorage.setItem('name', name)
+
+const socket = io('http://localhost:3001', { auth: { roomId, name } })
 
 function drawShape(ctx, shape) {
   ctx.beginPath()
@@ -52,6 +55,8 @@ export default function Board() {
   const [shapes, setShapes] = useState([])
   const [draft, setDraft] = useState(null)
   const [drag, setDrag] = useState(null)
+  const [cursors, setCursors ] = useState({})
+
 
 
   useEffect(() => {
@@ -61,11 +66,21 @@ export default function Board() {
     socket.on('shape:remove', remove)
     const update = (shape) => setShapes((prev) => swap(prev, shape))
     socket.on('shape:update', update)
+    const showCursor = (c) => setCursors((prev) => ({ ...prev, [c.id]: c }))
+    const hideCursor = (id) => setCursors((prev) => {
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+    socket.on('cursor', showCursor)
+    socket.on('cursor:leave', hideCursor)
     socket.emit('board:get', (saved) => setShapes(saved))
     return () => {
       socket.off('shape:add', add)
       socket.off('shape:remove', remove)
       socket.off('shape:update', update)
+      socket.off('cursor', showCursor)
+      socket.off('cursor:leave', hideCursor)
     }
   }, [])
 
@@ -79,7 +94,7 @@ export default function Board() {
     shapes.forEach((s) =>
       drawShape(ctx, drag?.shape.id === s.id ? moveShape(drag.shape, drag.dx, drag.dy) : s))
     if (draft) drawShape(ctx, draft)
-  }, [shapes, draft])
+  }, [shapes, draft, drag])
 
   const getPoint = (e) => ({ x: e.nativeEvent.offsetX, y: e.nativeEvent.offsetY })
   function erase(p) {
@@ -105,6 +120,7 @@ export default function Board() {
 
   function handleMove(e) {
     const p = getPoint(e)
+    socket.emit('cursor', p)
     if (drag) return setDrag({ ...drag, dx: p.x - drag.start.x, dy: p.y - drag.start.y })
     if (tool === 'eraser') {
     if (e.buttons === 1) erase(p)
@@ -140,6 +156,7 @@ export default function Board() {
         <button key={t} onClick={() => setTool(t)} disabled={tool === t}>{t}</button>
       ))}
       <br />
+      <div style={{ position: 'relative', display: 'inline-block' }}>
       <canvas
         ref={canvasRef}
         width={900}
@@ -147,8 +164,14 @@ export default function Board() {
         style={{ border: '1px solid #999', touchAction: 'none' }}
         onPointerDown={handleDown}
         onPointerMove={handleMove}
-        onPointerUp={handleUp}
+                onPointerUp={handleUp}
       />
+      {Object.values(cursors).map((c) => (
+        <span key={c.id} style={{ position: 'absolute', left: c.x, top: c.y, pointerEvents: 'none' }}>
+          ➤ {c.name}
+        </span>
+      ))}
+      </div>
     </div>
   )
 }
