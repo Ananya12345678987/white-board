@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { io } from 'socket.io-client'
 
-const socket = io('http://localhost:3001')
+const params = new URLSearchParams(window.location.search)
+let roomId = params.get('room')
+if (!roomId) {
+  roomId = crypto.randomUUID().slice(0, 8)
+  params.set('room', roomId)
+  window.history.replaceState(null, '', `?${params}`)
+}
+
+const socket = io('http://localhost:3001', { auth: { roomId } })
 
 function drawShape(ctx, shape) {
   ctx.beginPath()
