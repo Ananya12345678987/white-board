@@ -1,12 +1,52 @@
+/* global process */
 import { Server } from 'socket.io'
+import { MongoClient } from 'mongodb'
 
-const io = new Server(3001, { cors: { origin: 'http://localhost:5173' } })
+const client = new MongoClient(process.env.MONGODB_URI)
+await client.connect()
+const saved = client.db('whiteboard').collection('boards')
+
+const io = new Server(Number(process.env.PORT) || 3001, {
+  cors: { origin: process.env.CLIENT_URL || 'http://localhost:5173' },
+})
+
 const boards = new Map()
+const timers = new Map()
+
+function scheduleSave(roomId) {
+  clearTimeout(timers.get(roomId))
+  timers.set(roomId, setTimeout(async () => {
+    try {
+      const shapes = [...boards.get(roomId).values()]
+      await saved.updateOne({ _id: roomId }, { $set: { shapes } }, { upsert: true })
+    } catch (err) {
+      console.error('Save failed:', err.message)
+    }
+  }, 1000))
+}
+
+io.use(async (socket, next) => {
+  const { roomId } = socket.handshake.auth
+  try {
+    if (roomId && !boards.has(roomId)) {
+      const doc = await saved.findOne({ _id: roomId })
+      if (!boards.has(roomId)) {
+        boards.set(roomId, new Map((doc?.shapes ?? []).map((s) => [s.id, s])))
+      }
+    }
+    next()
+  } catch (err) {
+    next(err)
+  }
+})
 
 io.on('connection', (socket) => {
   const { roomId } = socket.handshake.auth
   if (!roomId) return socket.disconnect()
   socket.join(roomId)
+  socket.onAny((event) => {
+    if (event.startsWith('shape:')) scheduleSave(roomId)
+  })
   const name = String(socket.handshake.auth.name || 'Guest').slice(0, 20)
 
   socket.on('cursor', (point) =>

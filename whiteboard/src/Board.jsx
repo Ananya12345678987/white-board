@@ -12,7 +12,7 @@ if (!roomId) {
 const name = sessionStorage.getItem('name') || window.prompt('Your name?') || 'Guest'
 sessionStorage.setItem('name', name)
 
-const socket = io('http://localhost:3001', { auth: { roomId, name } })
+const socket = io(import.meta.env.VITE_SERVER_URL || 'http://localhost:3001', { auth: { roomId, name } })
 
 function drawShape(ctx, shape) {
   ctx.beginPath()
