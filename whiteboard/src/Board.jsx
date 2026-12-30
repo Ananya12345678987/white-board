@@ -50,6 +50,7 @@ export default function Board() {
     const remove = (id) => setShapes((prev) => prev.filter((s) => s.id !== id))
     socket.on('shape:add', add)
     socket.on('shape:remove', remove)
+    socket.emit('board:get', (saved) => setShapes(saved))
     return () => {
       socket.off('shape:add', add)
       socket.off('shape:remove', remove)
