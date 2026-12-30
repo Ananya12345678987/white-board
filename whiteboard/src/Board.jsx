@@ -48,6 +48,7 @@ function moveShape(shape, dx, dy) {
 }
 
 const swap = (list, shape) => list.map((s) => (s.id === shape.id ? shape : s))
+const sameSpot = (a, b) => JSON.stringify({ ...a, version: 0 }) === JSON.stringify({ ...b, version: 0 })
 
 export default function Board() { 
   const canvasRef = useRef(null)
@@ -55,6 +56,8 @@ export default function Board() {
   const [shapes, setShapes] = useState([])
   const [draft, setDraft] = useState(null)
   const [drag, setDrag] = useState(null)
+  const undoStack = useRef([])
+  const redoStack = useRef([])
   const [cursors, setCursors ] = useState({})
 
 
@@ -100,7 +103,48 @@ export default function Board() {
   function erase(p) {
     const hits = shapes.filter((s) => isHit(s, p))
     hits.forEach((s) => socket.emit('shape:remove', s.id))
+    hits.forEach((s) => record(s, null))
     setShapes((prev) => prev.filter((s) => !hits.includes(s)))
+  }
+
+    function record(before, after) {
+    undoStack.current.push({ before, after })
+    redoStack.current = []
+  }
+
+  function commitMove(moved) {
+    setShapes((prev) => swap(prev, { ...moved, version: (moved.version ?? 0) + 1 }))
+    socket.emit('shape:move', moved, ({ ok, shape }) => {
+      if (ok) return
+      setShapes((prev) => shape ? swap(prev, shape) : prev.filter((s) => s.id !== moved.id))
+    })
+  }
+
+  function step(from, to) {
+    if (!to) {
+      socket.emit('shape:remove', from.id)
+      setShapes((prev) => prev.filter((s) => s.id !== from.id))
+    } else if (!from) {
+      socket.emit('shape:add', to)
+      setShapes((prev) => [...prev, to])
+    } else {
+      const current = shapes.find((s) => s.id === from.id)
+      if (current && sameSpot(current, from)) commitMove({ ...to, version: current.version })
+    }
+  }
+
+  function undo() {
+    const action = undoStack.current.pop()
+    if (!action) return
+    step(action.after, action.before)
+    redoStack.current.push(action)
+  }
+
+  function redo() {
+    const action = redoStack.current.pop()
+    if (!action) return
+    step(action.before, action.after)
+    undoStack.current.push(action)
   }
 
   function handleDown(e) {
@@ -137,16 +181,14 @@ export default function Board() {
       const moved = moveShape(drag.shape, drag.dx, drag.dy)
       setDrag(null)
       if (!drag.dx && !drag.dy) return
-      setShapes((prev) => swap(prev, { ...moved, version: (moved.version ?? 0) + 1 }))
-      socket.emit('shape:move', moved, ({ ok, shape }) => {
-        if (ok) return
-        setShapes((prev) => shape ? swap(prev, shape) : prev.filter((s) => s.id !== moved.id))
-      })
+      record(drag.shape, moved)
+      commitMove(moved)
       return
     }
   if (!draft) return
     setShapes((prev) => [...prev, draft])
     socket.emit('shape:add', draft)
+    record(null, draft)
     setDraft(null)
   }
 
@@ -155,6 +197,8 @@ export default function Board() {
       {['pen', 'rect', 'eraser', 'move'].map((t) => (
         <button key={t} onClick={() => setTool(t)} disabled={tool === t}>{t}</button>
       ))}
+      <button onClick={undo}>undo</button>
+      <button onClick={redo}>redo</button>
       <br />
       <div style={{ position: 'relative', display: 'inline-block' }}>
       <canvas
